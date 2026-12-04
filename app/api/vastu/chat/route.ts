@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { buildVastuSystemPrompt } from "@/lib/vastu/grounding";
 import { validateImageInput } from "@/lib/validate-image-input";
 
@@ -35,8 +36,31 @@ export async function POST(req: NextRequest) {
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!apiKey || !supabaseUrl || !serviceKey) {
     return NextResponse.json({ error: "AI analysis is not configured yet." }, { status: 503 });
+  }
+
+  // Only the server writes the assistant's replies, so nobody can plant a fake
+  // "assistant" message into a conversation.
+  const ledger = createServiceClient(supabaseUrl, serviceKey);
+
+  // Same daily cap as the database trigger, checked BEFORE a photo is stored,
+  // so someone who is over the cap cannot keep filling storage with uploads.
+  const dayStart = new Date();
+  dayStart.setUTCHours(0, 0, 0, 0);
+  const { count: sentToday } = await supabase
+    .from("vastu_chat_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", user.id)
+    .eq("role", "user")
+    .gte("created_at", dayStart.toISOString());
+  if ((sentToday ?? 0) >= 40) {
+    return NextResponse.json(
+      { error: "Daily message limit reached for Ask Vastu today - please try again tomorrow." },
+      { status: 429 }
+    );
   }
 
   // Resolve or create the conversation.
@@ -98,15 +122,24 @@ export async function POST(req: NextRequest) {
   }
 
   // Pull the real conversation history for context - not just this one message.
-  const { data: history } = await supabase
+  const { data: fullHistory } = await supabase
     .from("vastu_chat_messages")
     .select("role, content")
     .eq("conversation_id", convoId)
-    .order("created_at", { ascending: true });
+    .eq("user_id", user.id)
+    .order("created_at", { ascending: false })
+    .limit(200);
 
-  const userMessageCountToday = (history ?? []).filter((m) => m.role === "user").length;
+  const ordered = (fullHistory ?? []).slice().reverse();
+  const userMessageCountToday = ordered.filter((m) => m.role === "user").length;
 
-  const anthropicMessages = (history ?? []).map((m, i, arr) => {
+  // Only the most recent turns go to the AI (keeps the cost of one question
+  // fixed however long the conversation runs), and the list must start with a
+  // user turn.
+  let history = ordered.slice(-20);
+  while (history.length > 0 && history[0].role !== "user") history = history.slice(1);
+
+  const anthropicMessages = history.map((m, i, arr) => {
     const isLastUserMessage = i === arr.length - 1 && m.role === "user";
     if (isLastUserMessage && imageBase64 && imageMediaType) {
       const isPdf = imageMediaType === "application/pdf";
@@ -126,6 +159,7 @@ export async function POST(req: NextRequest) {
   try {
     const aiResp = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
+      signal: AbortSignal.timeout(22_000),
       headers: {
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
@@ -140,17 +174,9 @@ export async function POST(req: NextRequest) {
     });
 
     if (!aiResp.ok) {
-      let detail = "";
-      try {
-        const errBody = await aiResp.json();
-        detail = errBody?.error?.message ?? "";
-      } catch {}
-      // The user's message stays saved either way - same fairness principle
-      // as elsewhere, but there's no "reservation" to delete here, since the
-      // message itself is the real record of what was asked. What we avoid
-      // is silently losing the question if the AI call fails.
+      // The user's message stays saved either way; nothing is silently lost.
       return NextResponse.json(
-        { error: `AI request failed (${aiResp.status}).${detail ? " " + detail : ""}`, conversationId: convoId },
+        { error: "The AI service is busy - please try again.", conversationId: convoId },
         { status: 502 }
       );
     }
@@ -158,7 +184,14 @@ export async function POST(req: NextRequest) {
     const aiData = await aiResp.json();
     const replyText: string = aiData.content?.find((b: { type: string }) => b.type === "text")?.text ?? "";
 
-    const { error: assistantMsgErr } = await supabase
+    if (!replyText.trim()) {
+      return NextResponse.json(
+        { error: "The AI returned an empty reply - please try again.", conversationId: convoId },
+        { status: 502 }
+      );
+    }
+
+    const { error: assistantMsgErr } = await ledger
       .from("vastu_chat_messages")
       .insert({ conversation_id: convoId, user_id: user.id, role: "assistant", content: replyText });
     if (assistantMsgErr) {

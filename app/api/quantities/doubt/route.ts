@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { buildQuantityDoubtSystemPrompt } from "@/lib/quantity/grounding";
 
 export async function POST(req: NextRequest) {
@@ -35,29 +36,48 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Not a member of this project." }, { status: 403 });
   }
 
-  // The database trigger is the real daily cap (it only counts saved answers,
-  // and runs AFTER the AI call so a failed call never costs a question). On its
-  // own that let someone already at the cap keep triggering paid AI calls whose
-  // answers were thrown away. So check the same cap up front, before spending.
-  const dayStart = new Date();
-  dayStart.setUTCHours(0, 0, 0, 0);
-  const { count: askedToday } = await supabase
-    .from("quantity_doubt_messages")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", user.id)
-    .gte("created_at", dayStart.toISOString());
-  if ((askedToday ?? 0) >= 40) {
-    return NextResponse.json({ error: "Daily question limit reached - please try again tomorrow." }, { status: 429 });
-  }
-
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!apiKey || !supabaseUrl || !serviceKey) {
     return NextResponse.json({ error: "AI analysis is not configured yet." }, { status: 503 });
   }
+
+  // Only the server writes answers. Members can read this table but cannot
+  // insert into it, so nobody can forge an "AI answer" that teammates then see.
+  const ledger = createServiceClient(supabaseUrl, serviceKey);
+
+  // Reserve the question FIRST. The database trigger is the real daily cap and
+  // runs under a lock, so parallel requests cannot all slip past it. If the cap
+  // is reached this insert fails and no paid AI call ever happens.
+  const { data: reservation, error: reserveError } = await ledger
+    .from("quantity_doubt_messages")
+    .insert({
+      user_id: user.id,
+      project_id: projectId,
+      stage_group_key: stageGroupKey,
+      question: question.trim(),
+      answer: "",
+    })
+    .select("id")
+    .single();
+
+  if (reserveError || !reservation) {
+    const limitHit = reserveError?.message?.includes("Daily question limit");
+    return NextResponse.json(
+      { error: limitHit ? "Daily question limit reached - please try again tomorrow." : "Could not save your question." },
+      { status: limitHit ? 429 : 500 }
+    );
+  }
+
+  const release = async () => {
+    await ledger.from("quantity_doubt_messages").delete().eq("id", reservation.id);
+  };
 
   try {
     const aiResp = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
+      signal: AbortSignal.timeout(22_000),
       headers: {
         "x-api-key": apiKey,
         "anthropic-version": "2023-06-01",
@@ -72,38 +92,28 @@ export async function POST(req: NextRequest) {
     });
 
     if (!aiResp.ok) {
-      let detail = "";
-      try {
-        const errBody = await aiResp.json();
-        detail = errBody?.error?.message ?? "";
-      } catch {}
-      return NextResponse.json({ error: `AI request failed (${aiResp.status}).${detail ? " " + detail : ""}` }, { status: 502 });
+      await release();
+      return NextResponse.json({ error: "The AI service is busy - please try again." }, { status: 502 });
     }
 
     const aiData = await aiResp.json();
     const answer: string = aiData.content?.find((b: { type: string }) => b.type === "text")?.text ?? "";
+    if (!answer.trim()) {
+      await release();
+      return NextResponse.json({ error: "The AI returned an empty answer - please try again." }, { status: 502 });
+    }
 
-    // Insert AFTER a successful AI call - the rate-limit trigger checks
-    // this table, so a failed AI call never costs someone one of their
-    // daily questions. Same fairness principle as everywhere else.
-    const { error: insertError } = await supabase.from("quantity_doubt_messages").insert({
-      user_id: user.id,
-      project_id: projectId,
-      stage_group_key: stageGroupKey,
-      question: question.trim(),
-      answer,
-    });
-
-    if (insertError) {
-      const limitHit = insertError.message?.includes("Daily question limit");
-      return NextResponse.json(
-        { error: limitHit ? "Daily question limit reached - please try again tomorrow." : "Got an answer but could not save it.", answer: limitHit ? undefined : answer },
-        { status: limitHit ? 429 : 500 }
-      );
+    const { error: saveError } = await ledger
+      .from("quantity_doubt_messages")
+      .update({ answer })
+      .eq("id", reservation.id);
+    if (saveError) {
+      return NextResponse.json({ error: "Got an answer but could not save it.", answer }, { status: 500 });
     }
 
     return NextResponse.json({ answer });
-  } catch (err) {
+  } catch {
+    await release();
     return NextResponse.json({ error: "Something went wrong - please try again." }, { status: 500 });
   }
 }

@@ -67,13 +67,6 @@ const TOOLS: Tool[] = [
     status: "open",
   },
   {
-    name: "Completed Projects",
-    description: "Drawings & site photos, organized by project",
-    icon: "building",
-    href: "/dashboard/completed-projects",
-    status: "open",
-  },
-  {
     name: "HomeCare",
     description: "Materials supply & home services — RCC, finishing, maintenance",
     icon: "homecare",
