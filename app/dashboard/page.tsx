@@ -32,6 +32,13 @@ type Tool = {
 // files. Pricing deliberately not modeled yet - pattern not decided.
 const TOOLS: Tool[] = [
   {
+    name: "Adrith Design Studio",
+    description: "Book a concept plan, 3D design, or execution drawings — we deliver, you download",
+    icon: "design_studio",
+    href: "/dashboard/design-studio",
+    status: "open",
+  },
+  {
     name: "Vastu Consultation",
     description: "Direction & practical guidance",
     icon: "vastu",
@@ -71,13 +78,6 @@ const TOOLS: Tool[] = [
     description: "Materials supply & home services — RCC, finishing, maintenance",
     icon: "homecare",
     href: "/dashboard/homecare",
-    status: "open",
-  },
-  {
-    name: "Adrith Design Studio",
-    description: "Book a concept plan, 3D design, or execution drawings — we deliver, you download",
-    icon: "design_studio",
-    href: "/dashboard/design-studio",
     status: "open",
   },
   {
