@@ -129,13 +129,8 @@ export async function POST(req: NextRequest) {
     });
 
     if (!aiResp.ok || !aiResp.body) {
-      let detail = "";
-      try {
-        const errBody = await aiResp.json();
-        detail = errBody?.error?.message ?? "";
-      } catch {}
       await ledger.from("material_analysis_attempts").delete().eq("id", attempt.id).eq("status", "pending");
-      return NextResponse.json({ error: `AI request failed (${aiResp.status}).${detail ? " " + detail : ""}` }, { status: 502 });
+      return NextResponse.json({ error: "The AI service is busy - please try again." }, { status: 502 });
     }
 
     // The AI genuinely responded at this point - Anthropic accepted the

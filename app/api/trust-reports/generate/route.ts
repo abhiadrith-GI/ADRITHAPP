@@ -87,7 +87,7 @@ export async function POST(req: NextRequest) {
   if (reservationError || !reservation) {
     const limitHit = reservationError?.message?.includes("already generated");
     return NextResponse.json(
-      { error: limitHit ? reservationError!.message : reservationError?.message ?? "Could not start report generation." },
+      { error: limitHit ? "A report was already generated for this project today - try again tomorrow." : "Could not start report generation." },
       { status: limitHit ? 429 : 500 }
     );
   }
