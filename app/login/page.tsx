@@ -29,7 +29,14 @@ function LoginForm() {
 
     if (signInError) {
       setLoading(false);
-      setError(signInError.message);
+      const msg = signInError.message.toLowerCase();
+      setError(
+        msg.includes("not confirmed")
+          ? "Your email is not confirmed yet - open the confirmation email we sent and tap the link, then log in."
+          : msg.includes("invalid login")
+            ? "Email or password is wrong. If you forgot your password, use \"Forgot password\" below."
+            : signInError.message
+      );
       return;
     }
 
