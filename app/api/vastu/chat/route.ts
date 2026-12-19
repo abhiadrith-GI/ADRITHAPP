@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { rejectCrossOrigin } from "@/lib/same-origin";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { buildVastuSystemPrompt } from "@/lib/vastu/grounding";
@@ -13,7 +14,15 @@ import { validateImageInput } from "@/lib/validate-image-input";
 const ESCALATION_THRESHOLD = 5;
 
 export async function POST(req: NextRequest) {
-  const { conversationId, message, imageBase64, imageMediaType } = await req.json();
+  const blocked = rejectCrossOrigin(req);
+  if (blocked) return blocked;
+  const body = await req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "That request is malformed." }, { status: 400 });
+  }
+  const { conversationId, message, imageBase64, imageMediaType } = body as {
+    conversationId?: string; message?: string; imageBase64?: string; imageMediaType?: string;
+  };
 
   const supabase = await createClient();
   const {
@@ -64,7 +73,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Resolve or create the conversation.
-  let convoId: string = conversationId;
+  let convoId: string | undefined = typeof conversationId === "string" ? conversationId : undefined;
   if (!convoId) {
     const { data: convo, error: convoErr } = await supabase
       .from("vastu_chat_conversations")

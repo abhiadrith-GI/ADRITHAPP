@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { rejectCrossOrigin } from "@/lib/same-origin";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 
@@ -15,6 +16,8 @@ Rules, all equally important:
 - 200-350 words. No headers, no bullet points - written prose, like an email from someone who actually knows the project.`;
 
 export async function POST(req: NextRequest) {
+  const blocked = rejectCrossOrigin(req);
+  if (blocked) return blocked;
   let projectId: unknown;
   try {
     ({ projectId } = await req.json());

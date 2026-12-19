@@ -242,9 +242,10 @@ export default function NewProjectPage() {
             <input
               type="number"
               min={0}
+              max={60}
               value={existingFloorCount}
               onChange={(e) => {
-                const next = Math.max(0, parseInt(e.target.value, 10) || 0);
+                const next = Math.min(60, Math.max(0, parseInt(e.target.value, 10) || 0));
                 setExistingFloorCount(next);
                 setStartStageKey("layout");
               }}

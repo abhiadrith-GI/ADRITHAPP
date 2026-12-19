@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { rejectCrossOrigin } from "@/lib/same-origin";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { buildMaterialSystemPrompt } from "@/lib/materials/grounding";
@@ -8,6 +9,16 @@ import type { MaterialAnalysisResult } from "@/lib/materials/types";
 type ConversationTurn = { role: "user" | "assistant"; content: string };
 
 export async function POST(req: NextRequest) {
+  const blocked = rejectCrossOrigin(req);
+  if (blocked) return blocked;
+  let payload: Record<string, unknown>;
+  try {
+    const parsed = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("bad body");
+    payload = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "That request is too large or malformed." }, { status: 400 });
+  }
   const {
     projectId,
     trade,
@@ -16,7 +27,7 @@ export async function POST(req: NextRequest) {
     imageMediaType,
     description,
     conversationHistory,
-  }: {
+  } = payload as {
     projectId: string;
     trade: "plumbing" | "electrical";
     roomType: string;
@@ -24,7 +35,10 @@ export async function POST(req: NextRequest) {
     imageMediaType?: string;
     description?: string;
     conversationHistory?: ConversationTurn[];
-  } = await req.json();
+  };
+  if (typeof projectId !== "string" || !/^[0-9a-f-]{36}$/i.test(projectId)) {
+    return NextResponse.json({ error: "A project is required." }, { status: 400 });
+  }
 
   const supabase = await createClient();
 

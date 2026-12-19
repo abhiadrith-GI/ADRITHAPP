@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { rejectCrossOrigin } from "@/lib/same-origin";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 
@@ -20,6 +21,8 @@ import { createClient as createServiceClient } from "@supabase/supabase-js";
  * has already succeeded and is already permanent by the time this runs.
  */
 export async function POST(req: NextRequest) {
+  const blocked = rejectCrossOrigin(req);
+  if (blocked) return blocked;
   const { evidenceId, storagePath } = await req.json().catch(() => ({}));
 
   if (typeof evidenceId !== "string" || typeof storagePath !== "string" || !evidenceId || !storagePath || storagePath.length > 400) {
@@ -72,6 +75,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: "skipped" });
   }
 
+  // Only ONE request may run the paid AI check for a photo. Without this,
+  // many requests sent at the same moment would each see "pending" and each
+  // start its own AI call. The database lets exactly one of them claim it.
+  const { data: claimed } = await recorder.rpc("claim_ai_precheck_server", { target_evidence_id: evidenceId });
+  if (claimed !== true) {
+    return NextResponse.json({ status: "pending" });
+  }
+
   try {
     const { data: signedUrlData, error: signedUrlError } = await supabase.storage
       .from("checkpoint-evidence")
@@ -81,7 +92,7 @@ export async function POST(req: NextRequest) {
       throw new Error("Could not access the uploaded photo");
     }
 
-    const imageResp = await fetch(signedUrlData.signedUrl);
+    const imageResp = await fetch(signedUrlData.signedUrl, { signal: AbortSignal.timeout(8_000) });
     if (!imageResp.ok) throw new Error("Could not download the uploaded photo");
     const imageBuffer = await imageResp.arrayBuffer();
     const base64Image = Buffer.from(imageBuffer).toString("base64");
@@ -119,6 +130,9 @@ export async function POST(req: NextRequest) {
           },
         ],
       }),
+      // Netlify stops the function at 26s; give up first so the photo is
+      // marked "failed" instead of staying "checking" until the claim expires.
+      signal: AbortSignal.timeout(14_000),
     });
 
     if (!aiResp.ok) throw new Error(`AI request failed: ${aiResp.status}`);

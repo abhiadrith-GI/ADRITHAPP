@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { rejectCrossOrigin } from "@/lib/same-origin";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createServiceClient } from "@supabase/supabase-js";
 import { buildConstructionSystemPrompt } from "@/lib/construction/system-prompt";
@@ -12,6 +13,8 @@ const HISTORY_MESSAGES = 10; // only the last few turns are sent to the model
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(req: NextRequest) {
+  const blocked = rejectCrossOrigin(req);
+  if (blocked) return blocked;
   const body = await req.json().catch(() => ({}));
   const { conversationId, message } = body as { conversationId?: unknown; message?: unknown };
 
