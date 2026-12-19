@@ -24,8 +24,8 @@ type AddedMember = { full_name: string; role_on_project: UserRole; is_project_de
  * seeded via finalize_project_setup exactly like Civil & RCC's own flow
  * does, so it's just as usable there later - just without the QC-specific
  * fields (starting stage, existing floor count, designer/sign-off
- * authority) that would be confusing noise for someone here to calculate
- * quantities or materials, not run a checklist. Those default to the
+ * authority) that would be confusing noise for someone here to work out
+ * materials, not run a checklist. Those default to the
  * simplest case: 0 existing floors, starting at Layout, not marked as
  * designer - all of which can still be set properly later from within
  * Civil & RCC if this project ever gets used there too.

@@ -53,13 +53,6 @@ const TOOLS: Tool[] = [
     status: "open",
   },
   {
-    name: "RCC Quantity Calculation",
-    description: "Material quantities for the same real projects and stages",
-    icon: "calculator",
-    href: "/dashboard/quantities",
-    status: "open",
-  },
-  {
     name: "Plumbing & Electrical",
     description: "Standard heights now open; material lists coming",
     icon: "droplet",
